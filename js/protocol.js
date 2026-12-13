@@ -4,7 +4,7 @@ export const ROOM = uuid('d97352b1');
 export const ELEMENT = uuid('d97352b2');
 export const MODE = uuid('d97352b3');
 export const TIMER = uuid('d97352b6');
-export const SERVICES = ['d97352b0','d97302c1','d973f2e0'].map(uuid).concat('1d14d6ee-fd63-4fa1-bfa4-8f47b42119f0','device_information');
+export const SERVICES = ['d97352b0','d97302c1'].map(uuid).concat('d973f2e0-b19e-11e2-9e96-0800200c9a66','1d14d6ee-fd63-4fa1-bfa4-8f47b42119f0','device_information');
 export const hex = bytes => Array.from(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), b => b.toString(16).padStart(2,'0')).join(' ').toUpperCase();
 export function pair(value) {
   if (value.byteLength < 4) throw new Error('Expected four bytes');
