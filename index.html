@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Terma Lab</title><style>
+*{box-sizing:border-box}body{font:16px system-ui;background:#101820;color:#eef4f5;margin:auto;max-width:640px;padding:18px}section{background:#1d2933;border:1px solid #344550;border-radius:16px;padding:16px;margin:14px 0}h1,h2,p{margin:0 0 12px}h2{font-size:18px}button,input,select{font:inherit;border-radius:9px;padding:12px;margin:4px 0;border:1px solid #536570;background:#293a46;color:white}button:disabled{opacity:.4}.primary{background:#087c72}.off{background:#8c3939}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:280px;overflow:auto}small{color:#aabdc8}input,select{width:100%}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metric{font-size:26px}label{display:block;margin-top:10px}</style>
+<h1>Terma Lab <small>0.1</small></h1><p>Local Bluetooth experimentation · MOA Blue</p>
+<section><p id="status" role="status">Disconnected</p><button id="connect" class="primary">Connect</button> <button id="disconnect" disabled>Disconnect</button></section>
+<section><h2>Radiator</h2><div class="grid"><div><small>Room pair (°C)</small><div class="metric" id="room">—</div></div><div><small>Element pair (°C)</small><div class="metric" id="element">—</div></div></div><p><small>Field order unverified; values are little-endian / 10.</small></p><p id="mode">Mode: —</p><button data-live id="refresh" disabled>Refresh</button> <button data-live id="poll" disabled>Start polling</button><div class="grid"><button data-live id="on" class="primary" disabled>Heating ON</button><button data-live id="off" class="off" disabled>Heating OFF</button></div><small>Keep physical controls accessible. Disconnecting does not turn heating off.</small></section>
+<section><h2>Protocol explorer</h2><button data-live id="discover" disabled>Discover services</button><label for="characteristic">Characteristic</label><select id="characteristic"></select><button data-live id="read" disabled>Read selected</button><pre id="raw"></pre><label for="hex">Experimental hex write</label><input id="hex" placeholder="20 00 00 00" autocomplete="off" spellcheck="false"><button data-live id="write" disabled>Confirm and write</button><p><small>Only use documented commands. Unknown writes may alter device settings.</small></p></section>
+<section><h2>Communication log</h2><button id="export">Export log</button> <button id="clear">Clear</button><pre id="log" aria-live="polite"></pre></section>
+<script type="module">
+const $=id=>document.getElementById(id);
+const uuid=n=>n+'-d19e-11e2-9e96-0800200c9a66';
+const serviceIds=['d97352b0','d97302c1','d973f2e0'].map(uuid);
+let device,server,chars=new Map(),timer=null,busy=false,logs=[];
+const hex=v=>Array.from(new Uint8Array(v.buffer,v.byteOffset,v.byteLength),b=>b.toString(16).padStart(2,'0')).join(' ').toUpperCase();
+function log(s){logs.push(new Date().toISOString()+' '+s);if(logs.length>2000)logs.shift();$('log').textContent=logs.join('\n');$('log').scrollTop=$('log').scrollHeight;}
+function controls(){const live=!!device?.gatt?.connected;document.querySelectorAll('[data-live]').forEach(b=>b.disabled=!live||busy);$('connect').disabled=live||busy;$('disconnect').disabled=!live||busy;}
+function stop(){clearInterval(timer);timer=null;$('poll').textContent='Start polling';}
+function disconnected(){stop();chars.clear();$('characteristic').replaceChildren();$('status').textContent='Disconnected';for(const id of ['room','element'])$(id).textContent='—';$('mode').textContent='Mode: —';log('Disconnected');controls();}
+async function run(fn){if(busy)return;busy=true;controls();try{await fn();}catch(e){log(e.name+': '+e.message);$('status').textContent=device?.gatt?.connected?'Connected · operation failed':'Disconnected · '+e.message;}finally{busy=false;controls();}}
+async function discover(){chars.clear();$('characteristic').replaceChildren();for(const s of await server.getPrimaryServices()){log('Service '+s.uuid);for(const c of await s.getCharacteristics()){chars.set(c.uuid,c);const p=c.properties;$('characteristic').add(new Option(c.uuid+' '+[p.read?'R':'',p.write?'W':'',p.writeWithoutResponse?'WNR':''].join(' '),c.uuid));}}}
+async function get(id){if(chars.has(id))return chars.get(id);return (await server.getPrimaryService(serviceIds[0])).getCharacteristic(id);}
+async function read(c){const v=await c.readValue();log('READ '+c.uuid+' = '+hex(v));return v;}
+async function refresh(){for(const [id,key] of [['room','d97352b1'],['element','d97352b2']]){const v=await read(await get(uuid(key)));$(id).textContent=v.byteLength>=4?(v.getInt16(0,true)/10).toFixed(1)+' / '+(v.getInt16(2,true)/10).toFixed(1):hex(v);}const m=await read(await get(uuid('d97352b3')));$('mode').textContent='Mode: '+hex(m)+' · '+({0:'Physical off',32:'Remote off',33:'Element mode enabled'}[m.getUint8(0)]??'Unknown');}
+async function write(c,bytes){if(!c.properties.write)throw Error('Write with response not supported');log('WRITE '+c.uuid+' = '+hex(bytes));await c.writeValueWithResponse(bytes);log('Write acknowledged');if(c.properties.read){const v=await read(c);$('raw').textContent=c.uuid+'\n'+hex(v);return v;}}
+async function power(n){if(n===33&&!confirm('Enable radiator heating now?'))return;const v=await write(await get(uuid('d97352b3')),Uint8Array.of(n,0,0,0));if(!v||v.getUint8(0)!==n)log('WARNING: requested mode not confirmed');await refresh();}
+$('connect').onclick=()=>run(async()=>{if(!navigator.bluetooth)throw Error('Web Bluetooth unavailable. Open in Android Chrome over HTTPS.');device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Terma'}],optionalServices:[...serviceIds,'1d14d6ee-fd63-4fa1-bfa4-8f47b42119f0','device_information']});device.addEventListener('gattserverdisconnected',disconnected);server=await device.gatt.connect();$('status').textContent='Connected · '+device.name;log('Connected '+device.name);await discover();await refresh();});
+$('disconnect').onclick=()=>{stop();device?.gatt.disconnect();};
+$('refresh').onclick=()=>run(refresh);
+$('poll').onclick=()=>{if(timer){stop();return;}timer=setInterval(()=>run(refresh),5000);$('poll').textContent='Stop polling';run(refresh);};
+$('discover').onclick=()=>run(discover);
+$('on').onclick=()=>run(()=>power(33));$('off').onclick=()=>run(()=>power(32));
+$('read').onclick=()=>run(async()=>{const c=chars.get($('characteristic').value);if(!c)throw Error('Select a characteristic');$('raw').textContent=c.uuid+'\n'+hex(await read(c));});
+$('write').onclick=()=>run(async()=>{const c=chars.get($('characteristic').value);const h=$('hex').value.replace(/\s/g,'');if(!c||! /^(?:[0-9a-f]{2})+$/i.test(h)||h.length>1024)throw Error('Select characteristic and enter valid hex bytes');if(!confirm('Write '+h+' to '+c.uuid+'?'))return;await write(c,Uint8Array.from(h.match(/../g),x=>parseInt(x,16)));});
+$('clear').onclick=()=>{logs=[];$('log').textContent='';};
+$('export').onclick=()=>{const url=URL.createObjectURL(new Blob([logs.join('\n')],{type:'text/plain'}));const a=document.createElement('a');a.href=url;a.download='terma-lab.log';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+controls();
+</script></html>
